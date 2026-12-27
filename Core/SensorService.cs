@@ -45,13 +45,19 @@ public sealed class SensorService : ISensorSource
 
     // Fan kontrolü: kurallar UI'dan değişmez liste olarak gelir, sadece bu thread uygular.
     private readonly FanController _fans = new();
-    private readonly Dictionary<string, ISensor> _sensorMap = [];
+    private Dictionary<string, ISensor> _sensorMap = [];
+    /// <summary>Bu turda güncellenemeyen cihazlar: sensörleri eski değeri gösterir, fan eğrisi bunlara güvenmemeli.</summary>
+    private readonly HashSet<IHardware> _failedHardware = [];
+    private readonly HashSet<string> _loggedFailures = [];
     private volatile IReadOnlyList<FanControlRule> _fanPlan = [];
 
     private readonly CancellationTokenSource _cts = new();
     private readonly AutoResetEvent _wake = new(false);
+    private readonly ManualResetEventSlim _suspendAck = new(false);
     private Thread? _thread;
     private volatile int _intervalMs;
+    private volatile bool _suspended;
+    private volatile bool _resetRequested;
 
     /// <summary>Arka plan thread'inde tetiklenir.</summary>
     public event Action<HardwareSnapshot>? SnapshotReady;
@@ -122,9 +128,31 @@ public sealed class SensorService : ISensorSource
 
         while (!token.IsCancellationRequested)
         {
+            if (_suspended)
+            {
+                // Uykuya giderken kontrol BIOS'ta olsun; uyanana kadar donanıma dokunma.
+                _fans.RestoreAll(FindControl);
+                _suspendAck.Set();
+                // Uyanma bildirimi hiç gelmeyebilir (ör. uyku iptal oldu, bilgisayar kendiliğinden uyandı):
+                // bir dakika uyanık kaldıysak devam et. Windows bu süreye uykuda geçen zamanı katmaz.
+                if (WaitHandle.WaitAny(handles, TimeSpan.FromMinutes(1)) == WaitHandle.WaitTimeout)
+                {
+                    _resetRequested = true;
+                    _suspended = false;
+                }
+                continue;
+            }
+            if (_resetRequested)
+            {
+                _resetRequested = false;
+                ResetAfterResume(token);
+                if (token.IsCancellationRequested) break;
+            }
+
             var started = Stopwatch.GetTimestamp();
             try
             {
+                _failedHardware.Clear();
                 foreach (var hw in _computer.Hardware) UpdateRecursive(hw);
                 var snapshot = Capture();
                 ApplyFans();
@@ -132,7 +160,9 @@ public sealed class SensorService : ISensorSource
             }
             catch (Exception ex)
             {
-                Log.Write("Sensör okuma turu başarısız", ex);
+                if (_loggedFailures.Add("tur:" + ex.GetType().Name)) Log.Write("Sensör okuma turu başarısız", ex);
+                // Sıcaklıklar bilinmiyor: eğrili fanlar son hızda takılı kalmasın, tam hıza doğru çıksın.
+                ApplyFans(sensorsOk: false);
             }
 
             var wait = TimeSpan.FromMilliseconds(_intervalMs) - Stopwatch.GetElapsedTime(started);
@@ -153,11 +183,47 @@ public sealed class SensorService : ISensorSource
         _wake.Set();
     }
 
-    private void ApplyFans()
+    /// <summary>
+    /// Uyku/uyanma: uyanınca anakartın fan yazmaçları sıfırlanır, bazı cihaz tanıtıcıları geçersizleşir.
+    /// Uyurken kontrol BIOS'a verilir, uyanınca donanım yeniden taranır ve plan baştan uygulanır.
+    /// </summary>
+    public void SetSuspended(bool suspended)
+    {
+        if (_thread is null || _cts.IsCancellationRequested) return;
+        if (suspended)
+        {
+            _suspendAck.Reset();
+            _suspended = true;
+            _wake.Set();
+            // Windows uykudan önce ~2 sn tanır; fanların bırakılmasını kısa süre bekle.
+            _suspendAck.Wait(TimeSpan.FromSeconds(1.5));
+        }
+        else
+        {
+            _resetRequested = true;
+            _suspended = false;
+            _wake.Set();
+        }
+    }
+
+    private void ResetAfterResume(CancellationToken token)
+    {
+        // USB ve ekran kartı sürücülerinin uyanması için kısa bir pay
+        if (token.WaitHandle.WaitOne(TimeSpan.FromSeconds(2))) return;
+        // Uyku bildirimi kaçmış olabilir: fanları unut ki plan yeni nesnelere baştan yazılsın.
+        _fans.RestoreAll(FindControl);
+        _health.Clear();
+        try { _computer.Reset(); }
+        catch (Exception ex) { Log.Write("Uyanınca sensörler yeniden açılamadı", ex); }
+    }
+
+    private void ApplyFans(bool sensorsOk = true)
     {
         try
         {
-            _fans.Apply(_fanPlan, id => _sensorMap.TryGetValue(id, out var s) ? s.Value : null, FindControl);
+            _fans.Apply(_fanPlan,
+                id => sensorsOk && _sensorMap.TryGetValue(id, out var s) && !_failedHardware.Contains(s.Hardware) ? s.Value : null,
+                FindControl);
         }
         catch (Exception ex)
         {
@@ -176,7 +242,7 @@ public sealed class SensorService : ISensorSource
         public void SetDefault() => control.SetDefault();
     }
 
-    private static void UpdateRecursive(IHardware hardware)
+    private void UpdateRecursive(IHardware hardware)
     {
         try
         {
@@ -184,8 +250,9 @@ public sealed class SensorService : ISensorSource
         }
         catch (Exception ex)
         {
-            // Tek bir cihazın hatası diğerlerini durdurmasın.
-            Debug.WriteLine($"{hardware.Name}: {ex.Message}");
+            // Tek bir cihazın hatası diğerlerini durdurmasın (her turda günlüğe yazıp şişirme).
+            _failedHardware.Add(hardware);
+            if (_loggedFailures.Add(hardware.Identifier.ToString())) Log.Write($"{hardware.Name} güncellenemedi", ex);
         }
 
         foreach (var sub in hardware.SubHardware) UpdateRecursive(sub);
@@ -195,10 +262,12 @@ public sealed class SensorService : ISensorSource
     {
         var list = new List<HardwareSample>();
         var hash = new HashCode();
-        _sensorMap.Clear();
+        // Yarıda hata olursa eski harita geçerli kalsın: fan kontrolleri hâlâ bulunabilmeli.
+        var map = new Dictionary<string, ISensor>(_sensorMap.Count);
 
         foreach (var hw in _computer.Hardware) Add(hw, null);
 
+        _sensorMap = map;
         return new HardwareSnapshot(list, hash.ToHashCode(), DateTime.Now);
 
         void Add(IHardware hw, IHardware? parent)
@@ -212,7 +281,7 @@ public sealed class SensorService : ISensorSource
 
                 var id = s.Identifier.ToString();
                 hash.Add(id);
-                _sensorMap[id] = s;
+                map[id] = s;
                 sensors.Add(new SensorSample(id, s.Name, s.SensorType, s.Index, s.Value, s.Min, s.Max,
                     Controllable: s.SensorType == SensorType.Control && s.Control is not null));
             }

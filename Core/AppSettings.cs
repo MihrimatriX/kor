@@ -116,7 +116,8 @@ public sealed class AppSettings : ObservableObject
         {
             _widgets.CollectionChanged -= OnWidgetsChanged;
             foreach (var w in _widgets) w.PropertyChanged -= OnWidgetChanged;
-            _widgets = value ?? [];
+            // JSON'dan boş öğe gelebilir; Migrate'ten önce burada abone olunduğu için burada ayıklanmalı
+            _widgets = value is null ? [] : value.Contains(null!) ? [.. value.Where(w => w is not null)] : value;
             _widgets.CollectionChanged += OnWidgetsChanged;
             foreach (var w in _widgets) w.PropertyChanged += OnWidgetChanged;
             OnPropertyChanged();
@@ -343,9 +344,29 @@ public sealed class AppSettings : ObservableObject
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWriting)] public bool? ShowDisks { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWriting)] public Dictionary<string, FanCurveSettings>? FanCurves { get; set; }
 
+    /// <summary>Elle düzenlenmiş ya da yarım dosyadan gelebilecek boş/geçersiz girdileri ayıklar.</summary>
+    private void Sanitize()
+    {
+        if (_widgets.Count > MaxWidgets) Widgets = [.. _widgets.Take(MaxWidgets)];
+        _alertRules = _alertRules.Where(r => r is not null && !string.IsNullOrEmpty(r.SensorId) && double.IsFinite(r.Threshold)).ToList();
+        _fanProfiles = _fanProfiles.Where(p => p is not null && !string.IsNullOrEmpty(p.Name)).ToList();
+        foreach (var p in _fanProfiles)
+        {
+            p.Curves = (p.Curves ?? []).Where(kv => kv.Value is not null).ToDictionary();
+            foreach (var c in p.Curves.Values)
+            {
+                c.FixedPercent = Math.Clamp(c.FixedPercent, 0, 100);
+                var points = (c.Points ?? []).Where(x => x is not null)
+                    .Select(x => new CurvePointData(Math.Clamp(x.Temp, 0, 120), Math.Clamp(x.Percent, 0, 100))).ToList();
+                c.Points = points.Count >= 2 ? points : FanPresets.Balanced;
+            }
+        }
+    }
+
     /// <summary>Eski ayar dosyasını yeni yapıya taşır ve eksik varsayılanları doldurur.</summary>
     public void Migrate()
     {
+        Sanitize();
         if (_widgets.Count == 0)
         {
             Widgets = [new WidgetConfig
@@ -394,15 +415,17 @@ public sealed class SettingsStore
     public static string Folder { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Kor");
 
-    private static string FilePath => Path.Combine(Folder, "settings.json");
-
+    private readonly string _filePath;
     private readonly DispatcherTimer _saveTimer;
+    /// <summary>Yedek yüklendikten sonra bellekteki eski ayarlar yeni dosyanın üstüne yazılmasın.</summary>
+    private bool _frozen;
 
     public AppSettings Settings { get; }
     public bool IsFirstRun { get; }
 
-    private SettingsStore(AppSettings settings, bool firstRun)
+    private SettingsStore(AppSettings settings, string filePath, bool firstRun)
     {
+        _filePath = filePath;
         Settings = settings;
         IsFirstRun = firstRun;
         Settings.Migrate();
@@ -411,36 +434,73 @@ public sealed class SettingsStore
         Settings.PropertyChanged += (_, _) => { _saveTimer.Stop(); _saveTimer.Start(); };
     }
 
-    public static SettingsStore Load()
+    public static SettingsStore Load(string? filePath = null)
     {
+        var path = filePath ?? Path.Combine(Folder, "settings.json");
         try
         {
-            if (File.Exists(FilePath))
-            {
-                var json = File.ReadAllText(FilePath);
-                var s = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions);
-                if (s is not null) return new SettingsStore(s, firstRun: false);
-            }
+            if (File.Exists(path)) return new SettingsStore(Parse(File.ReadAllText(path)), path, firstRun: false);
         }
         catch (Exception ex)
         {
             Log.Write("Ayarlar okunamadı, varsayılanlar kullanılıyor", ex);
+            // İlk kayıt bozuk dosyanın üstüne yazardı: fan eğrileri kurtarılabilsin diye kopyasını sakla.
+            try { File.Copy(path, path + ".bozuk", overwrite: true); }
+            catch (Exception copyEx) { Log.Write("Bozuk ayar dosyası yedeklenemedi", copyEx); }
         }
-        return new SettingsStore(new AppSettings(), firstRun: true);
+        return new SettingsStore(new AppSettings(), path, firstRun: true);
+    }
+
+    private static AppSettings Parse(string json)
+        => JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? throw new JsonException("Ayar dosyası boş.");
+
+    /// <summary>Ayarları dosyaya yedekler. Telefon paneli kodu gizlidir, yedeğe girmez.</summary>
+    public void Export(string path)
+    {
+        var node = JsonSerializer.SerializeToNode(Settings, JsonOptions)!.AsObject();
+        node.Remove(nameof(AppSettings.RemoteToken));
+        node.Remove(nameof(AppSettings.LastUpdateCheck));
+        File.WriteAllText(path, node.ToJsonString(JsonOptions));
+    }
+
+    /// <summary>
+    /// Yedeği doğrulayıp ayar dosyasının yerine koyar; etkin olması için Kor yeniden başlatılmalı.
+    /// Geçersiz dosyada istisna atar ve mevcut ayarlara dokunmaz.
+    /// </summary>
+    public void Import(string path)
+    {
+        using (var doc = JsonDocument.Parse(File.ReadAllText(path)))
+        {
+            // Rastgele bir JSON "hepsi varsayılan" diye kabul edilip ayarları silmesin.
+            if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty(nameof(AppSettings.Widgets), out _))
+                throw new InvalidDataException("Bu bir Kor ayar yedeği değil.");
+        }
+        var imported = Parse(File.ReadAllText(path));
+        imported.RemoteToken = Settings.RemoteToken; // telefondaki mevcut QR çalışmaya devam etsin
+        imported.Migrate();
+        Write(imported);
+        _saveTimer.Stop();
+        _frozen = true;
     }
 
     public void SaveNow()
     {
+        if (_frozen) return;
         try
         {
-            Directory.CreateDirectory(Folder);
-            var tmp = FilePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(Settings, JsonOptions));
-            File.Move(tmp, FilePath, overwrite: true);
+            Write(Settings);
         }
         catch (Exception ex)
         {
             Log.Write("Ayarlar kaydedilemedi", ex);
         }
+    }
+
+    private void Write(AppSettings settings)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_filePath)!);
+        var tmp = _filePath + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(settings, JsonOptions));
+        File.Move(tmp, _filePath, overwrite: true);
     }
 }

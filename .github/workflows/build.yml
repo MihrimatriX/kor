@@ -1,4 +1,4 @@
-# Her push / PR'da derlemenin bozulmadığını denetler.
+# Her push / PR'da derlemeyi, testleri, paket açıklarını ve kurulum betiğini denetler.
 name: Build
 
 on:
@@ -7,12 +7,91 @@ on:
     paths-ignore: ["docs/**", "**.md"]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
+  test:
     runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+      - run: dotnet build Kor.slnx -c Release -warnaserror
+      - run: dotnet test --project tests/Kor.Tests/Kor.Tests.csproj -c Release --no-build
+
+      - name: Paketlerde bilinen güvenlik açığı var mı
+        shell: pwsh
+        run: |
+          $out = dotnet list Kor.csproj package --vulnerable --include-transitive --format json | Out-String
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          if ($out -match '"vulnerabilities"') { $out; throw 'Açığı olan paket var' }
+          'Bilinen açık yok.'
+
+  # Uygulamayı gerçekten açar: XAML/kaynak hataları derlemede görünmez.
+  ui:
+    name: ui (${{ matrix.theme }})
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        theme: [Dark, Light]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "10.0.x"
       - run: dotnet build Kor.csproj -c Release
+      - name: Türkçe biçimler (%45, 4,20 GHz)
+        shell: pwsh
+        run: Set-Culture tr-TR
+      - name: Arayüz duman testi ve ekran görüntüleri
+        shell: pwsh
+        run: ./tests/ui-smoke.ps1 -Exe bin/Release/net10.0-windows/win-x64/Kor.exe -Out screenshots -Themes ${{ matrix.theme }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots-${{ matrix.theme }}
+          path: screenshots
+          if-no-files-found: ignore
+
+  # Kurulum betiği eskiden sadece sürüm yayımlanırken derleniyordu; bozulursa PR'da görünsün.
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+      - run: dotnet publish Kor.csproj -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:DebugType=none -o artifacts/app
+      - name: Kurulumu derle, sessizce kur, çalıştır, kaldır
+        shell: pwsh
+        run: |
+          $ver = [regex]::Match((Get-Content .github/workflows/release.yml -Raw), 'INNO_VERSION: "([\d.]+)"').Groups[1].Value
+          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/tools.innosetup/$ver/tools.innosetup.$ver.nupkg" -OutFile inno.zip
+          Expand-Archive inno.zip -DestinationPath inno
+          & ./inno/tools/ISCC.exe /DAppVersion=0.0.1 installer/Kor.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # /TASKS= : PawnIO sürücüsünü CI makinesine kurma
+          $p = Start-Process artifacts/Kor-Setup-0.0.1.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=""' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Kurulum hata kodu: $($p.ExitCode)" }
+          $exe = "$env:ProgramFiles\Kor\Kor.exe"
+          Start-Process $exe '--demo'
+          Start-Sleep 8
+          if (-not (Get-Process Kor -ErrorAction SilentlyContinue)) { throw 'Kurulan Kor çalışmadı' }
+
+          # Kaldırma, çalışan Kor'u kendisi kapatmalı
+          $p = Start-Process "$env:ProgramFiles\Kor\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Kaldırma hata kodu: $($p.ExitCode)" }
+          Start-Sleep 3
+          if (Get-Process Kor -ErrorAction SilentlyContinue) { throw 'Kaldırma Kor sürecini kapatmadı' }
+          if (Test-Path $exe) { throw 'Kaldırma dosyaları silmedi' }

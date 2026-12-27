@@ -24,17 +24,22 @@ public sealed class RemoteServer : IDisposable
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new();
     private static readonly Lazy<byte[]> Page = new(LoadPage);
+    /// <summary>Aynı anda en fazla bu kadar bağlantı: ağdaki bir cihaz bağlantı yığarak Kor'u yormasın.</summary>
+    private const int MaxConnections = 16;
+    private int _connections;
 
     public int Port { get; }
 
+    /// <param name="port">0 verilirse boş bir port seçilir (bkz. <see cref="Port"/>).</param>
     public RemoteServer(int port, string token, Func<string> json)
     {
-        Port = port;
+        ArgumentException.ThrowIfNullOrEmpty(token);
         _token = token;
         _json = json;
         _listener = new TcpListener(IPAddress.Any, port);
         _listener.Start();
-        _ = AcceptLoop();
+        Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+        _ = Task.Run(AcceptLoop); // istekler UI thread'inde değil, havuzda işlensin
     }
 
     public static string? LanAddress()
@@ -58,14 +63,15 @@ public sealed class RemoteServer : IDisposable
         }
     }
 
-    public static BitmapImage? Qr(string text, bool light)
+    /// <summary>Her temada beyaz üstüne koyu: ters renkli kodları bazı telefon kameraları okuyamıyor.</summary>
+    public static BitmapImage? Qr(string text)
     {
         try
         {
             using var gen = new QRCodeGenerator();
             using var data = gen.CreateQrCode(text, QRCodeGenerator.ECCLevel.M);
-            byte[] dark = light ? [0x12, 0x18, 0x26, 0xFF] : [0xEE, 0xF2, 0xF7, 0xFF];
-            byte[] back = light ? [0xFF, 0xFF, 0xFF, 0xFF] : [0x14, 0x19, 0x22, 0xFF];
+            byte[] dark = [0x12, 0x18, 0x26, 0xFF];
+            byte[] back = [0xFF, 0xFF, 0xFF, 0xFF];
             var png = new PngByteQRCode(data).GetGraphic(8, dark, back);
             var image = new BitmapImage();
             using var ms = new MemoryStream(png);
@@ -89,13 +95,32 @@ public sealed class RemoteServer : IDisposable
         {
             TcpClient client;
             try { client = await _listener.AcceptTcpClientAsync(_cts.Token); }
+            catch (SocketException) when (!_cts.IsCancellationRequested)
+            {
+                // Tek bir bağlantı kabul edilirken koptu: sunucu çalışmaya devam etsin.
+                try { await Task.Delay(100, _cts.Token); } catch { break; }
+                continue;
+            }
             catch { break; }
-            _ = Handle(client);
+
+            if (Interlocked.Increment(ref _connections) > MaxConnections)
+            {
+                Interlocked.Decrement(ref _connections);
+                client.Dispose();
+                continue;
+            }
+            _ = HandleCounted(client);
         }
     }
 
+    private async Task HandleCounted(TcpClient client)
+    {
+        try { await Handle(client); }
+        finally { Interlocked.Decrement(ref _connections); }
+    }
+
     /// <summary>Sadece yerel ağdan (özel IP aralıkları) gelen bağlantılar kabul edilir.</summary>
-    private static bool IsLocalNetwork(EndPoint? endPoint)
+    public static bool IsLocalNetwork(EndPoint? endPoint)
     {
         if (endPoint is not IPEndPoint ip) return false;
         var address = ip.Address.IsIPv4MappedToIPv6 ? ip.Address.MapToIPv4() : ip.Address;
@@ -120,7 +145,6 @@ public sealed class RemoteServer : IDisposable
             if (!IsLocalNetwork(client.Client.RemoteEndPoint)) return;
             try
             {
-                client.ReceiveTimeout = 5000;
                 var stream = client.GetStream();
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
                 timeout.CancelAfter(5000);
@@ -181,9 +205,13 @@ public sealed class RemoteServer : IDisposable
 
     private static async Task Respond(NetworkStream stream, int code, string type, byte[] body, CancellationToken ct)
     {
-        var status = code switch { 200 => "OK", 401 => "Unauthorized", 404 => "Not Found", _ => "Error" };
+        var status = code switch { 200 => "OK", 401 => "Unauthorized", 404 => "Not Found", 405 => "Method Not Allowed", _ => "Error" };
         var header = $"HTTP/1.1 {code} {status}\r\nContent-Type: {type}\r\nContent-Length: {body.Length}\r\n" +
-                     "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n";
+                     "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n" +
+                     // Bağlantı kodu adreste: başka siteye Referer ile sızmasın; sayfa dışarıdan hiçbir şey yükleyemesin.
+                     "Referrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; " +
+                     "script-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'\r\n" +
+                     "Connection: close\r\n\r\n";
         await stream.WriteAsync(Encoding.ASCII.GetBytes(header), ct);
         await stream.WriteAsync(body, ct);
     }

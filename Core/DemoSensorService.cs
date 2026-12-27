@@ -9,6 +9,9 @@ public interface ISensorSource : IDisposable
     int IntervalMs { get; set; }
     void Start();
     void SetFanPlan(IReadOnlyList<FanControlRule> plan);
+
+    /// <summary>Bilgisayar uykuya girerken true, uyanınca false.</summary>
+    void SetSuspended(bool suspended) { }
 }
 
 /// <summary>

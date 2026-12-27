@@ -89,6 +89,8 @@ public sealed class FanController
 
     private readonly Dictionary<string, float> _applied = [];
     private readonly HashSet<string> _failed = [];
+    /// <summary>Yazmayı denediğimiz (hata vermiş olsa da) ve geri vermemiz gereken kontroller.</summary>
+    private readonly HashSet<string> _touched = [];
     private readonly HashSet<string> _active = []; // her turda yeniden kullanılır
 
     public void Apply(IReadOnlyList<FanControlRule> plan, Func<string, float?> readValue, Func<string, IFanControl?> findControl)
@@ -119,6 +121,7 @@ public sealed class FanController
             active.Add(rule.ControlId);
             if (_applied.TryGetValue(rule.ControlId, out var prev) && Math.Abs(prev - target) < 0.5f) continue;
 
+            _touched.Add(rule.ControlId); // yazma yarıda kalsa bile kapanışta varsayılana döndürülsün
             try
             {
                 control.SetSoftware(target);
@@ -132,19 +135,21 @@ public sealed class FanController
 
         // Kuralı kalkan kontrolleri varsayılana döndür.
         List<string>? stale = null;
-        foreach (var id in _applied.Keys)
+        foreach (var id in _touched)
             if (!active.Contains(id)) (stale ??= []).Add(id);
         if (stale is null) return;
         foreach (var id in stale)
         {
             Restore(id, findControl);
             _applied.Remove(id);
+            _touched.Remove(id);
         }
     }
 
     public void RestoreAll(Func<string, IFanControl?> findControl)
     {
-        foreach (var id in _applied.Keys.ToList()) Restore(id, findControl);
+        foreach (var id in _touched) Restore(id, findControl);
+        _touched.Clear();
         _applied.Clear();
     }
 

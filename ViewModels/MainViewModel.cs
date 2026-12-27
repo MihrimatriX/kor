@@ -60,6 +60,8 @@ public sealed partial class MainViewModel : ObservableObject
         ResetNameCommand = new RelayCommand(() => { if (SelectedSensor is { } s) Settings.SetSensorName(s.Id, null); });
         ExportSelectedCommand = new RelayCommand(ExportSelected);
         ExportAllCommand = new RelayCommand(ExportAll);
+        BackupSettingsCommand = new RelayCommand(BackupSettings);
+        RestoreSettingsCommand = new RelayCommand(RestoreSettings);
         ClearPinsCommand = new RelayCommand(() =>
         {
             Settings.PinnedSensorIds = [];
@@ -272,6 +274,9 @@ public sealed partial class MainViewModel : ObservableObject
     private string? _exportMessage;
     public string? ExportMessage { get => _exportMessage; private set => Set(ref _exportMessage, value); }
 
+    private string? _backupMessage;
+    public string? BackupMessage { get => _backupMessage; private set => Set(ref _backupMessage, value); }
+
     // ---- Komutlar ----
     public ICommand NavigateCommand { get; }
     public ICommand SelectSensorCommand { get; }
@@ -280,6 +285,8 @@ public sealed partial class MainViewModel : ObservableObject
     public ICommand ResetNameCommand { get; }
     public ICommand ExportSelectedCommand { get; }
     public ICommand ExportAllCommand { get; }
+    public ICommand BackupSettingsCommand { get; }
+    public ICommand RestoreSettingsCommand { get; }
     public ICommand ClearPinsCommand { get; }
     public ICommand RestartAsAdminCommand { get; }
     public ICommand RestartCommand { get; }
@@ -681,6 +688,44 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    // =====================================================================
+    //  Ayar yedeği
+    // =====================================================================
+
+    private const string BackupFilter = "Kor ayar yedeği (*.json)|*.json";
+
+    private void BackupSettings()
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog { FileName = $"Kor_ayarlar_{DateTime.Now:yyyyMMdd}.json", Filter = BackupFilter };
+        if (dialog.ShowDialog() != true || App.Current.Store is not { } store) return;
+        try
+        {
+            store.Export(dialog.FileName);
+            BackupMessage = $"Kaydedildi: {Path.GetFileName(dialog.FileName)}";
+        }
+        catch (Exception ex)
+        {
+            BackupMessage = "Kaydedilemedi: " + ex.Message;
+        }
+    }
+
+    private void RestoreSettings()
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = BackupFilter };
+        if (dialog.ShowDialog() != true || App.Current.Store is not { } store) return;
+        try
+        {
+            store.Import(dialog.FileName);
+        }
+        catch (Exception ex)
+        {
+            Log.Write("Ayar yedeği yüklenemedi", ex);
+            BackupMessage = "Yüklenemedi: dosya geçerli bir Kor ayar yedeği değil.";
+            return;
+        }
+        App.Current.Restart();
+    }
+
     private static string Sanitize(string s) => string.Concat(s.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) || ch == ' ' ? '_' : ch));
 
     // =====================================================================
@@ -791,7 +836,6 @@ public sealed partial class MainViewModel : ObservableObject
             case nameof(AppSettings.Theme):
             case nameof(AppSettings.Accent):
                 RefreshAccentOptions();
-                UpdateRemoteQr();
                 break;
         }
     }
