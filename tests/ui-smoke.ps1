@@ -4,7 +4,7 @@
   Yerelde de çalışır, ama mevcut %AppData%\Kor ayarlarına dokunmamak için ayar varsa durur.
     ./tests/ui-smoke.ps1 -Exe bin/Release/net10.0-windows/win-x64/Kor.exe
 #>
-param([Parameter(Mandatory)][string]$Exe, [string]$Out = 'screenshots')
+param([Parameter(Mandatory)][string]$Exe, [string]$Out = 'screenshots', [ValidateSet('Dark', 'Light')][string[]]$Themes = @('Dark', 'Light'))
 
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path $Exe).Path
@@ -16,11 +16,20 @@ New-Item -ItemType Directory -Force $data | Out-Null
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing.Common, System.Windows.Forms
 Add-Type @'
-using System; using System.Runtime.InteropServices;
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
 public static class SmokeNative {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+  delegate bool EnumProc(IntPtr h, IntPtr p);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr p);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  public static List<IntPtr> Find(string title) {
+    var list = new List<IntPtr>();
+    EnumWindows((h, p) => { var s = new StringBuilder(256); GetWindowText(h, s, 256); if (IsWindowVisible(h) && s.ToString() == title) list.Add(h); return true; }, IntPtr.Zero);
+    return list;
+  }
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra);
 }
@@ -98,12 +107,14 @@ function Save-Window($Window, [string]$Name) {
     "✓ $Name"
 }
 
-foreach ($theme in 'Dark', 'Light') {
+foreach ($theme in $Themes) {
     @{ Theme = $theme; RemoteEnabled = $true; RemoteToken = 'smoketest'; CheckUpdates = $false
+       # Fan sayfasında eğri düzenleyici de görünsün (demo oyunu açıkken Oyun profili geçerli)
+       FanProfiles = @(@{ Name = 'Oyun'; Curves = @{ '/lpc/nct6793d/0/control/0' = @{ Mode = 'Curve'; SourceId = '/intelcpu/0/temperature/4' } } })
        Widgets = @(@{ Name = 'Halka'; Mode = 'Rings'; Left = 20; Top = 20 },
                      @{ Name = 'Liste'; Mode = 'List'; Left = 340; Top = 20 },
                      @{ Name = 'Serit'; Mode = 'Strip'; Left = 20; Top = 560 }) } |
-        ConvertTo-Json -Depth 5 | Set-Content (Join-Path $data 'settings.json')
+        ConvertTo-Json -Depth 8 | Set-Content (Join-Path $data 'settings.json')
 
     $app = Start-Process $Exe '--demo' -PassThru
     try {
@@ -120,7 +131,8 @@ foreach ($theme in 'Dark', 'Light') {
         Select-Radio $w 'Fan kontrolü'; Save-Scrolled $w "fanlar-$suffix"
         Select-Radio $w 'Ayarlar';      Save-Scrolled $w "ayarlar-$suffix"
 
-        $widgets = $auto::RootElement.FindAll($tree::Children, [System.Windows.Automation.PropertyCondition]::new($auto::NameProperty, 'Kor Widget'))
+        # Masaüstü modunda widget'ın sahibi Progman'dır; UI Automation üst düzeyde listelemez, Win32 ile bul
+        $widgets = [SmokeNative]::Find('Kor Widget') | ForEach-Object { $auto::FromHandle($_) }
         if ($widgets.Count -ne 3) { throw "3 widget bekleniyordu, $($widgets.Count) bulundu" }
         foreach ($x in $widgets) {
             $b = $x.Current.BoundingRectangle

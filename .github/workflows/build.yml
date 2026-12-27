@@ -34,14 +34,31 @@ jobs:
           if ($out -match '"vulnerabilities"') { $out; throw 'Açığı olan paket var' }
           'Bilinen açık yok.'
 
-      # Uygulamayı gerçekten açar: XAML/kaynak hataları derlemede görünmez.
+  # Uygulamayı gerçekten açar: XAML/kaynak hataları derlemede görünmez.
+  ui:
+    name: ui (${{ matrix.theme }})
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        theme: [Dark, Light]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+      - run: dotnet build Kor.csproj -c Release
+      - name: Türkçe biçimler (%45, 4,20 GHz)
+        shell: pwsh
+        run: Set-Culture tr-TR
       - name: Arayüz duman testi ve ekran görüntüleri
         shell: pwsh
-        run: ./tests/ui-smoke.ps1 -Exe bin/Release/net10.0-windows/win-x64/Kor.exe -Out screenshots
+        run: ./tests/ui-smoke.ps1 -Exe bin/Release/net10.0-windows/win-x64/Kor.exe -Out screenshots -Themes ${{ matrix.theme }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: screenshots
+          name: screenshots-${{ matrix.theme }}
           path: screenshots
           if-no-files-found: ignore
 

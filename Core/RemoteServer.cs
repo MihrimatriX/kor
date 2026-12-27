@@ -63,14 +63,15 @@ public sealed class RemoteServer : IDisposable
         }
     }
 
-    public static BitmapImage? Qr(string text, bool light)
+    /// <summary>Her temada beyaz üstüne koyu: ters renkli kodları bazı telefon kameraları okuyamıyor.</summary>
+    public static BitmapImage? Qr(string text)
     {
         try
         {
             using var gen = new QRCodeGenerator();
             using var data = gen.CreateQrCode(text, QRCodeGenerator.ECCLevel.M);
-            byte[] dark = light ? [0x12, 0x18, 0x26, 0xFF] : [0xEE, 0xF2, 0xF7, 0xFF];
-            byte[] back = light ? [0xFF, 0xFF, 0xFF, 0xFF] : [0x14, 0x19, 0x22, 0xFF];
+            byte[] dark = [0x12, 0x18, 0x26, 0xFF];
+            byte[] back = [0xFF, 0xFF, 0xFF, 0xFF];
             var png = new PngByteQRCode(data).GetGraphic(8, dark, back);
             var image = new BitmapImage();
             using var ms = new MemoryStream(png);

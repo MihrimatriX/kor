@@ -836,7 +836,6 @@ public sealed partial class MainViewModel : ObservableObject
             case nameof(AppSettings.Theme):
             case nameof(AppSettings.Accent):
                 RefreshAccentOptions();
-                UpdateRemoteQr();
                 break;
         }
     }

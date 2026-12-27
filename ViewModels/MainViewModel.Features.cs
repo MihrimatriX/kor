@@ -265,7 +265,7 @@ public sealed partial class MainViewModel
         UpdateRemoteQr();
     }
 
-    private void UpdateRemoteQr() => RemoteQr = RemoteUrl is null ? null : RemoteServer.Qr(RemoteUrl, ThemeManager.IsLight);
+    private void UpdateRemoteQr() => RemoteQr = RemoteUrl is null ? null : RemoteServer.Qr(RemoteUrl);
 
     public void ShutdownRemote()
     {
@@ -458,7 +458,6 @@ public sealed partial class MainViewModel
         OpenRemoteUrlCommand = new RelayCommand(() => { if (RemoteUrl is not null) Elevation.OpenUrl(RemoteUrl); });
 
         RefreshAccentOptions();
-        ThemeManager.Changed += UpdateRemoteQr;
         _appliedProfile = EffectiveProfile;
         UpdateRemoteServer();
     }

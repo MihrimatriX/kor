@@ -176,8 +176,8 @@
                             <TextBlock Text="{Binding LifeText}" Style="{StaticResource T.Num}" FontSize="17" Margin="0,3,0,5" />
                             <c:BarMeter Value="{Binding LifeFraction}" Fill="{Binding StatusBrush}" Height="4" Visibility="{Binding HasLife, Converter={StaticResource BoolVis}}" />
                         </StackPanel>
-                        <StackPanel Margin="0,0,10,0">
-                            <TextBlock Text="ÇALIŞMA SÜRESİ" Style="{StaticResource T.Caps}" />
+                        <StackPanel Margin="0,0,10,0" ToolTip="Diskin toplam çalışma süresi">
+                            <TextBlock Text="ÇALIŞMA" Style="{StaticResource T.Caps}" />
                             <TextBlock Text="{Binding PowerOnText}" Style="{StaticResource T.Num}" FontSize="14" Margin="0,4,0,0" />
                             <TextBlock Text="{Binding PowerOnDays}" FontSize="11" Foreground="{DynamicResource B.Text3}" Margin="0,2,0,0" />
                         </StackPanel>
@@ -1027,7 +1027,7 @@
                                                         <TextBlock Text="Aşırı ısınma, duran fan, dolan disk, kötüleşen disk sağlığı ve özel eşikler." Style="{StaticResource SettingDesc}" />
                                                     </StackPanel>
                                                 </CheckBox>
-                                                <Button Style="{StaticResource Btn.Link}" Content="Dene" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" Command="{Binding TestAlertCommand}" />
+                                                <Button Style="{StaticResource Btn.Link}" Content="Dene" FontSize="12" Margin="0,0,56,0" HorizontalAlignment="Right" VerticalAlignment="Center" Command="{Binding TestAlertCommand}" />
                                             </Grid>
                                         </Border>
                                         <Border Style="{StaticResource SettingRow}">
@@ -1146,7 +1146,7 @@
                                                     <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="*" />
                                                 </Grid.ColumnDefinitions>
-                                                <Border CornerRadius="12" Background="{DynamicResource B.Card}" BorderBrush="{DynamicResource B.Line}" BorderThickness="1" Padding="6">
+                                                <Border CornerRadius="12" Background="White" BorderBrush="{DynamicResource B.Line}" BorderThickness="1" Padding="6" VerticalAlignment="Top">
                                                     <Image Source="{Binding RemoteQr}" Width="150" Height="150" RenderOptions.BitmapScalingMode="NearestNeighbor" />
                                                 </Border>
                                                 <StackPanel Grid.Column="1" Margin="20,4,0,0">

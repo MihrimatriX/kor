@@ -83,5 +83,5 @@ public sealed class RemoteServerTests : IDisposable
         => Assert.Equal(expected, RemoteServer.IsLocalNetwork(new IPEndPoint(IPAddress.Parse(ip), 1)));
 
     [Fact]
-    public void Qr_code_is_generated() => Assert.True(RemoteServer.Qr("http://192.168.1.5:8765/?t=" + Token, light: true)!.PixelWidth > 100);
+    public void Qr_code_is_generated() => Assert.True(RemoteServer.Qr("http://192.168.1.5:8765/?t=" + Token)!.PixelWidth > 100);
 }
