@@ -36,6 +36,7 @@ public partial class App : Application
 
     public static new App Current => (App)Application.Current;
     public MainViewModel ViewModel { get; private set; } = null!;
+    public SettingsStore? Store => _store;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -47,7 +48,12 @@ public partial class App : Application
             Log.Write("Yakalanmamış UI hatası", ex.Exception);
             ex.Handled = true;
         };
-        AppDomain.CurrentDomain.UnhandledException += (_, ex) => Log.Write("Yakalanmamış hata", ex.ExceptionObject as Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, ex) =>
+        {
+            Log.Write("Yakalanmamış hata", ex.ExceptionObject as Exception);
+            // Süreç çöküyor ve ProcessExit çalışmayacak: fanları BIOS'a geri ver.
+            if (ex.IsTerminating) _sensors?.Dispose();
+        };
         TaskScheduler.UnobservedTaskException += (_, ex) => { Log.Write("Gözlenmemiş Task hatası", ex.Exception); ex.SetObserved(); };
 
         // Kurulum/kaldırma sihirbazı: çalışan Kor'u düzgünce kapat (fanlar BIOS'a döner) ve çık.
@@ -93,6 +99,7 @@ public partial class App : Application
         // Tema her pencereden önce (DynamicResource'lar ilk çizimde doğru renkle gelsin)
         ThemeManager.Apply(settings.Theme, settings.Accent);
         SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
 
         // Geçmiş: demo verisi gerçek geçmişe karışmasın diye ayrı klasör
         var historyFolder = System.IO.Path.Combine(SettingsStore.Folder, _demo ? "history-demo" : "history");
@@ -271,6 +278,12 @@ public partial class App : Application
         });
     }
 
+    private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Suspend) _sensors?.SetSuspended(true);
+        else if (e.Mode == PowerModes.Resume) _sensors?.SetSuspended(false);
+    }
+
     // ---- Widget pencereleri ----
 
     /// <summary>Her görünür widget ayarı için bir pencere; gizlenen/silinenlerin penceresi kapanır.</summary>
@@ -342,6 +355,7 @@ public partial class App : Application
 
         _gameTimer?.Stop();
         SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         _store?.SaveNow();
         _details?.Close();
         foreach (var w in _widgets.Values.ToList()) w.Close();
@@ -383,7 +397,7 @@ public partial class App : Application
             Process.Start(new ProcessStartInfo(Environment.ProcessPath!)
             {
                 UseShellExecute = false,
-                Arguments = Elevation.IsAdministrator ? "--elevated" : "--no-elevate",
+                Arguments = (Elevation.IsAdministrator ? "--elevated" : "--no-elevate") + (_demo ? " --demo" : ""),
                 WorkingDirectory = AppContext.BaseDirectory,
             });
             ExitApplication();

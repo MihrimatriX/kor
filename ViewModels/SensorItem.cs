@@ -109,6 +109,10 @@ public sealed class SensorItem : ObservableObject
     /// <returns>Bu ölçümle bir dakika tamamlandıysa o dakikanın özeti.</returns>
     public MinuteValue? Apply(SensorSample sample, DateTime time)
     {
+        // Uykudan uyanınca kütüphane sensörleri yeniden oluşturur ve min/max sıfırlanır; oturum uçlarını koru.
+        if (_last.Min < sample.Min || _last.Max > sample.Max)
+            sample = sample with { Min = Lower(_last.Min, sample.Min), Max = Higher(_last.Max, sample.Max) };
+
         // Değer, min ve max aynıysa metinler ve renkler de aynı: biçimlendirmeyi atla
         // (saat hızı, veri miktarı, boşta fanlar gibi sensörlerin çoğu çoğu turda değişmez).
         var changed = !_formatted || sample.Value != _last.Value || sample.Min != _last.Min || sample.Max != _last.Max || sample.Unit != _last.Unit;
@@ -119,6 +123,9 @@ public sealed class SensorItem : ObservableObject
         Revision++;
         return minute;
     }
+
+    private static float? Lower(float? a, float? b) => a < b ? a : b;
+    private static float? Higher(float? a, float? b) => a > b ? a : b;
 
     private bool _formatted;
 

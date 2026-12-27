@@ -22,7 +22,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\kor.ico</ApplicationIcon>
 
-    <Version>0.3.1</Version>
+    <Version>0.4.0</Version>
     <Product>Kor</Product>
     <Company>side project GAMES</Company>
     <Description>Kor — sıcaklık, fan ve disk izleyici</Description>
@@ -31,6 +31,8 @@
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <!-- WFO0003: WinForms'un DPI uyarısı; DPI ayarı WPF için manifest'te bilinçli olarak duruyor -->
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
+    <!-- Test projesi bu klasörün altında: kaynakları uygulamaya karışmasın -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests/**;artifacts/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
@@ -42,9 +44,9 @@
   <ItemGroup>
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
     <!-- Oyunlarda FPS: DXGI/D3D9 Present olaylarını ETW ile dinler (PresentMon'un yöntemi) -->
-    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.2.8" />
+    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="4.0.2" />
     <!-- Telefondan izleme bağlantısı için QR kod -->
-    <PackageReference Include="QRCoder" Version="1.8.1" />
+    <PackageReference Include="QRCoder" Version="1.10.0" />
   </ItemGroup>
 
   <ItemGroup>

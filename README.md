@@ -102,6 +102,7 @@
 **Fan kontrolü güvenliği:**
 - Kor nasıl kapanırsa kapansın (çıkış, oturum kapanması, güncelleme, kaldırma) fanlar BIOS / sürücü kontrolüne geri verilir.
 - Eğri modunda kaynak sensör okunamazsa fan tam hıza çıkar.
+- Uykuya girerken fanlar BIOS'a verilir, uyanınca plan baştan uygulanır.
 - Hız değişimleri yumuşatılır (hızlanma çabuk, yavaşlama yavaş) ve küçük düşüşler yok sayılır; fan sürekli inip çıkmaz.
 
 ### Görünüm ve kullanım
@@ -110,6 +111,7 @@
 
 - Koyu, açık ya da Windows'u izleyen tema; 6 vurgu rengi. Windows 11'de yuvarlak köşeler ve koyu başlık çubuğu.
 - Tepsi ikonunda canlı CPU sıcaklığı (isteğe bağlı), sensörleri yeniden adlandırma ve gizleme.
+- Ayar yedeği: widget'lar, fan eğrileri ve uyarılar tek dosyada; başka bilgisayara taşınabilir.
 - Windows ile başlatma (her açılışta UAC sorusu çıkmadan), yeni sürüm bildirimi.
 - **Hafif:** sensörler ayrı bir thread'de okunur; arayüz sadece değişen değerleri yeniden çizer, gizli pencere ve sayfalar için iş yapılmaz, FPS ölçümü sadece oyun açıkken çalışır.
 
@@ -197,6 +199,14 @@ dotnet run                 # yönetici izni sorulur; reddedersen sınırlı modd
 dotnet run -- --demo       # donanım okumadan, sahte verilerle (fan eğrileri ve oyun da simüle edilir)
 ```
 
+**Testler** (Windows'ta çalışır; her PR'da CI da koşturur):
+
+```powershell
+dotnet test --project tests/Kor.Tests/Kor.Tests.csproj
+# Uygulamayı --demo ile açıp sayfaları gezer, ekran görüntüsü alır (mevcut ayarların varsa durur)
+./tests/ui-smoke.ps1 -Exe bin/Debug/net10.0-windows/win-x64/Kor.exe
+```
+
 **Komut satırı argümanları:**
 
 | Argüman | Etkisi |
@@ -211,7 +221,7 @@ dotnet run -- --demo       # donanım okumadan, sahte verilerle (fan eğrileri v
 ```powershell
 # Kurulumun içine giren klasör (ReadyToRun: daha hızlı açılış)
 dotnet publish Kor.csproj -c Release -r win-x64 --self-contained -p:PublishReadyToRun=true -o artifacts/app
-ISCC.exe /DAppVersion=0.3.1 installer\Kor.iss          # → artifacts\Kor-Setup-0.3.1.exe
+ISCC.exe /DAppVersion=0.4.0 installer\Kor.iss          # → artifacts\Kor-Setup-0.4.0.exe
 
 # Taşınabilir tek dosya
 dotnet publish Kor.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true `
@@ -260,6 +270,7 @@ Controls/               RingGauge, BarMeter, Sparkline, HistoryChart, FanCurveEd
 Views/                  WidgetWindow (katmanlı, saydam pencere), DetailsWindow
 Tray/TrayIcon.cs        NotifyIcon + temaya uygun WPF menüsü, canlı sıcaklık ikonu
 Assets/remote.html      Telefon paneli (gömülü, bağımlılıksız)
+tests/                  xUnit testleri + arayüz duman testi (ui-smoke.ps1)
 installer/Kor.iss       Inno Setup betiği (PawnIO seçeneği, "--exit" ile güvenli kapatma)
 docs/                   GitHub Pages sitesi
 ```
@@ -288,8 +299,8 @@ docs/                   GitHub Pages sitesi
 Hata bildirimi ve öneriler için [issue aç](https://github.com/MihrimatriX/kor/issues). Bir sensör yanlış ya da eksik görünüyorsa
 işlemci, anakart ve ekran kartı modelini ve mümkünse `%AppData%\Kor\kor.log` dosyasını ekle.
 
-Pull request'ler açık. Kod yorumları ve arayüz metinleri Türkçe; değişikliğini `dotnet run -- --demo` ile denemen yeterli,
-[derleme iş akışı](.github/workflows/build.yml) her PR'da çalışır.
+Pull request'ler açık. Kod yorumları ve arayüz metinleri Türkçe; değişikliğini `dotnet run -- --demo` ile dene;
+[derleme iş akışı](.github/workflows/build.yml) her PR'da testleri ve arayüz duman testini çalıştırır.
 
 ## Lisans ve teşekkür
 
