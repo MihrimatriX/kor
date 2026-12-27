@@ -116,7 +116,8 @@ public sealed class AppSettings : ObservableObject
         {
             _widgets.CollectionChanged -= OnWidgetsChanged;
             foreach (var w in _widgets) w.PropertyChanged -= OnWidgetChanged;
-            _widgets = value ?? [];
+            // JSON'dan boş öğe gelebilir; Migrate'ten önce burada abone olunduğu için burada ayıklanmalı
+            _widgets = value is null ? [] : value.Contains(null!) ? [.. value.Where(w => w is not null)] : value;
             _widgets.CollectionChanged += OnWidgetsChanged;
             foreach (var w in _widgets) w.PropertyChanged += OnWidgetChanged;
             OnPropertyChanged();
@@ -346,8 +347,7 @@ public sealed class AppSettings : ObservableObject
     /// <summary>Elle düzenlenmiş ya da yarım dosyadan gelebilecek boş/geçersiz girdileri ayıklar.</summary>
     private void Sanitize()
     {
-        if (_widgets.Any(w => w is null) || _widgets.Count > MaxWidgets)
-            Widgets = [.. _widgets.Where(w => w is not null).Take(MaxWidgets)];
+        if (_widgets.Count > MaxWidgets) Widgets = [.. _widgets.Take(MaxWidgets)];
         _alertRules = _alertRules.Where(r => r is not null && !string.IsNullOrEmpty(r.SensorId) && double.IsFinite(r.Threshold)).ToList();
         _fanProfiles = _fanProfiles.Where(p => p is not null && !string.IsNullOrEmpty(p.Name)).ToList();
         foreach (var p in _fanProfiles)
