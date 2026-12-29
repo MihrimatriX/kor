@@ -221,7 +221,7 @@ dotnet test --project tests/Kor.Tests/Kor.Tests.csproj
 ```powershell
 # Kurulumun içine giren klasör (ReadyToRun: daha hızlı açılış)
 dotnet publish Kor.csproj -c Release -r win-x64 --self-contained -p:PublishReadyToRun=true -o artifacts/app
-ISCC.exe /DAppVersion=0.4.0 installer\Kor.iss          # → artifacts\Kor-Setup-0.4.0.exe
+ISCC.exe /DAppVersion=0.4.1 installer\Kor.iss          # → artifacts\Kor-Setup-0.4.1.exe
 
 # Taşınabilir tek dosya
 dotnet publish Kor.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true `
