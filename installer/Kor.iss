@@ -1,10 +1,10 @@
 ; Kor kurulum betiği (Inno Setup 7)
 ; Önce:     dotnet publish Kor.csproj -c Release -r win-x64 --self-contained -p:PublishReadyToRun=true -o artifacts/app
-; Derleme:  ISCC.exe /DAppVersion=0.4.0 installer\Kor.iss
+; Derleme:  ISCC.exe /DAppVersion=0.4.1 installer\Kor.iss
 ; CI'da .github/workflows/release.yml bu betiği çalıştırır.
 
 #ifndef AppVersion
-  #define AppVersion "0.4.0"
+  #define AppVersion "0.4.1"
 #endif
 ; Yayımlanmış uygulama klasörü (tek dosya değil: kurulu sürüm daha hızlı açılır, daha az bellek kullanır)
 #ifndef SourceDir

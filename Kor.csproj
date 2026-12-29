@@ -22,7 +22,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\kor.ico</ApplicationIcon>
 
-    <Version>0.4.0</Version>
+    <Version>0.4.1</Version>
     <Product>Kor</Product>
     <Company>side project GAMES</Company>
     <Description>Kor — sıcaklık, fan ve disk izleyici</Description>
